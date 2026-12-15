@@ -5,6 +5,8 @@ import userService from './user-service';
 import emailService from './email-service';
 import orm from '../entity/orm';
 import account from '../entity/account';
+import user from '../entity/user';
+import { catchAllAddress } from '../utils/mail-routing.mjs';
 import { and, asc, eq, gt, inArray, count, sql, ne, or, lt, desc } from 'drizzle-orm';
 import {accountConst, isDel, settingConst} from '../const/entity-const';
 import settingService from './setting-service';
@@ -97,6 +99,19 @@ const accountService = {
 
 		accountRow.addVerifyOpen = addVerifyOpen
 		return accountRow;
+	},
+
+	async adminCatchAlls(c, recipients, domainList) {
+		const aliases = new Set(recipients.map(address => catchAllAddress(address, domainList)).filter(Boolean));
+		if (!aliases.size || !c.env.admin) return new Map();
+
+		const rows = await orm(c).select({
+			email: account.email, accountId: account.accountId, userId: account.userId
+		}).from(account).innerJoin(user, eq(account.userId, user.userId)).where(and(
+			eq(user.email, c.env.admin), eq(user.isDel, isDel.NORMAL), eq(account.isDel, isDel.NORMAL),
+			inArray(sql`${account.email} COLLATE NOCASE`, [...aliases])
+		)).all();
+		return new Map(rows.map(row => [row.email.toLowerCase(), row]));
 	},
 
 	selectByEmailIncludeDel(c, email) {

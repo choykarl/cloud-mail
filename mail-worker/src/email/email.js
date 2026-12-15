@@ -1,3 +1,4 @@
+import { catchAllAddress, selectRecipient } from '../utils/mail-routing.mjs';
 import PostalMime from 'postal-mime';
 import emailService from '../service/email-service';
 import accountService from '../service/account-service';
@@ -25,6 +26,7 @@ export async function email(message, env, ctx) {
 			ruleEmail,
 			ruleType,
 			r2Domain,
+			domainList,
 			noRecipient,
 			blackSubject,
 			blackContent,
@@ -57,7 +59,11 @@ export async function email(message, env, ctx) {
 			return;
 		}
 
-		const account = await accountService.selectByEmailIncludeDel({ env: env }, message.to);
+		const [exact, aliases] = await Promise.all([
+			accountService.selectByEmailIncludeDel({ env }, message.to),
+			accountService.adminCatchAlls({ env }, [message.to], domainList)
+		]);
+		const account = selectRecipient(exact, aliases.get(catchAllAddress(message.to, domainList)));
 
 		if (!account && noRecipient === settingConst.noRecipient.CLOSE) {
 			message.setReject('Recipient not found');

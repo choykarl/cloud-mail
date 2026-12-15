@@ -1,4 +1,5 @@
 import orm from '../entity/orm';
+import { catchAllAddress, selectRecipient, resendTokenFor } from '../utils/mail-routing.mjs';
 import email from '../entity/email';
 import { attConst, emailConst, isDel, settingConst } from '../const/entity-const';
 import { and, desc, eq, gt, inArray, lt, count, asc, sql, ne, or, like, lte, gte } from 'drizzle-orm';
@@ -230,7 +231,7 @@ const emailService = {
 		}
 
 		const domain = emailUtils.getDomain(accountRow.email);
-		const resendToken = resendTokens[domain];
+		const resendToken = resendTokenFor(c.env, domainList, domain, resendTokens);
 		const useCloudflareEmail = !!c.env.email;
 
 		//如果接收方存在站外邮箱，又没有发信服务
@@ -543,13 +544,15 @@ const emailService = {
 	//处理站内邮件发送
 	async HandleOnSiteEmail(c, receiveEmail, sendEmailData, attList) {
 
-		const { noRecipient  } = await settingService.query(c);
+		const { noRecipient, domainList } = await settingService.query(c);
 
 		//查询所有收件人账号信息
-		let accountList = await orm(c).select().from(account).where(inArray(account.email, receiveEmail)).all();
+		const aliases = await accountService.adminCatchAlls(c, receiveEmail, domainList);
+		const lookup = aliases.size ? sql`${account.email} COLLATE NOCASE` : account.email;
+		const accountList = await orm(c).select().from(account).where(inArray(lookup, receiveEmail)).all();
 
 		//查询所有收件人权限身份
-		const userIds = accountList.map(accountRow => accountRow.userId);
+		const userIds = [...new Set([...accountList, ...aliases.values()].map(row => row.userId))];
 		let roleList = await roleService.selectByUserIds(c, userIds);
 
 		//封装数据库准备保存到数据库
@@ -565,7 +568,11 @@ const emailService = {
 			emailValues.toName = emailUtils.getName(email);
 			emailValues.emailId = null;
 
-			const accountRow = accountList.find(accountRow => accountRow.email === email);
+			const fallback = aliases.get(catchAllAddress(email, domainList));
+			const exact = accountList.find(row => fallback
+				? row.email.toLowerCase() === email.toLowerCase()
+				: row.email === email);
+			const accountRow = selectRecipient(exact, fallback);
 
 			//如果收件人存在就把邮件信息改成收件人的
 			if (accountRow) {
